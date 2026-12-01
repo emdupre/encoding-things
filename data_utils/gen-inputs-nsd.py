@@ -280,8 +280,8 @@ def gen_inputs_nsd(sub_name, roi, data_dir, feat_model, roi_dir=None):
 def main(sub_name, roi, data_dir, roi_dir, feat_model):
     """
     Create trialwise inputs for voxelwise encoding models on NSD-shared1000
-    data using existing CLIP embeddings (previously generated using
-    thingsvision).
+    data using existing embeddings (previously generated using
+    thingsvision, HF transformers, or Open CLIP).
     """
     rois = [None, "EBA", "FFA", "OFA", "pSTS", "MPA", "OPA", "PPA", "V1", "V2"]
     if roi not in rois:
