@@ -70,7 +70,7 @@ def explainable_variance(y_matrix, bias_correction=True, do_zscore=True):
     "--roi",
     default=None,
     type=click.Choice(
-        [None, "EBA", "FFA", "OFA", "pSTS", "MPA", "OPA", "PPA"]
+        [None, "EBA", "FFA", "OFA", "pSTS", "MPA", "OPA", "PPA", "V1", "V2"]
     ),
     help="Region-of-interest",
 )
