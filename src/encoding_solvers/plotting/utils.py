@@ -8,6 +8,8 @@ from matplotlib.ticker import MaxNLocator
 
 Q = 99
 
+Q = 99
+
 
 def _get_solver_colors(solver):
     solver_colors = {
