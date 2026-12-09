@@ -4,8 +4,7 @@ from pathlib import Path
 import click
 import nibabel as nib
 import numpy as np
-import pandas as pd
-from nilearn import maskers, masking
+from nilearn import maskers
 from nilearn.datasets import load_mni152_gm_mask
 from nilearn.image import index_img, new_img_like, resample_to_img
 
@@ -19,9 +18,7 @@ def _threshold_roi_file(roi_nii, threshold=0.8, output_dir=None):
     # Parse the ROI name (e.g. "EBA") from the BIDS-like filename
     match = re.search(r"roi-([^_]+)", roi_nii.name)
     if match is None:
-        raise ValueError(
-            f"Could not find 'roi-<label>' in filename: {roi_nii.name}"
-        )
+        raise ValueError(f"Could not find 'roi-<label>' in filename: {roi_nii.name}")
     roi = match.group(1)
 
     # Binary mask (uint8 keeps the file small and unambiguous)
@@ -31,9 +28,7 @@ def _threshold_roi_file(roi_nii, threshold=0.8, output_dir=None):
             f"No voxels above threshold {threshold} for {roi} "
             f"(max is {data.max():.3f}). Try a lower threshold."
         )
-    print(
-        f"{roi}: {int(mask_data.sum())} voxels survive threshold {threshold}"
-    )
+    print(f"{roi}: {int(mask_data.sum())} voxels survive threshold {threshold}")
 
     mask = new_img_like(pseg, mask_data, copy_header=True)
     mask.header.set_data_dtype(np.uint8)
@@ -62,9 +57,35 @@ def _find_or_build_roi_nii(roi, roi_dir, threshold=0.8):
         except StopIteration:
             return mask_matches[-1]
     # No mask yet: try to generate one from the probability map
-    prob_fname = (
-        f"parcel-kanwisher_space-MNI152T1_*_roi-{roi}_desc-bilat_pseg.nii.gz"
+    prob_fname = f"parcel-kanwisher_space-MNI152T1_*_roi-{roi}_desc-bilat_pseg.nii.gz"
+    prob_matches = sorted(roi_dir.glob(prob_fname))
+    if not prob_matches:
+        raise FileNotFoundError(
+            f"Could not find mask matching {roi_fname} or "
+            f"probability map matching {prob_fname} in {roi_dir}"
+        )
+
+    _, roi_from_prob = _threshold_roi_file(
+        prob_matches[-1], threshold=threshold, output_dir=roi_dir
     )
+    return roi_from_prob
+
+
+def _find_or_build_roi_surf(roi, roi_dir, threshold=0.8):
+    roi_dir = Path(roi_dir)
+    roi_fname = f"parcel-kanwisher_space-MNI152T1_roi-{roi}_*_mask.nii.gz"
+    mask_matches = sorted(roi_dir.glob(roi_fname))
+    if mask_matches:
+        # If several thresholds exist, prefer the requested one, else newest
+        preferred = roi_dir.glob(  # no-op, glob already consumed above
+            f"parcel-kanwisher_space-MNI152T1_roi-{roi}_cut-{threshold}_mask.nii.gz"
+        )
+        try:
+            return Path(next(preferred))
+        except StopIteration:
+            return mask_matches[-1]
+    # No mask yet: try to generate one from the probability map
+    prob_fname = f"parcel-kanwisher_space-MNI152T1_*_roi-{roi}_desc-bilat_pseg.nii.gz"
     prob_matches = sorted(roi_dir.glob(prob_fname))
     if not prob_matches:
         raise FileNotFoundError(
@@ -87,20 +108,16 @@ def _load_stim_arrays_nsd(data_dir, model, sub_name="subj01"):
         Name of the feature model, e.g. "clip", "clip-all-layers" or "dino".
     """
     feats_dir = Path(data_dir, f"{model}-features")
-    feats = np.load(
-        feats_dir / f"{sub_name}_shared1000_{model}-trialFeatures.npy"
-    )
+    feats = np.load(feats_dir / f"{sub_name}_shared1000_{model}-trialFeatures.npy")
     fnames = np.genfromtxt(
-        feats_dir / f"{sub_name}_shared1000_trialStimuli.txt", dtype=str
+        Path(data_dir, sub_name, f"{sub_name}_shared1000_trialStimuli.txt"), dtype=str
     )
     fnames = [Path(f).stem for f in fnames]
 
     return feats, fnames
 
 
-def _load_brain_arrays_nsd(
-    sub_name, roi, data_dir, roi_dir=None, roi_threshold=0.8
-):
+def _load_brain_arrays_nsd(sub_name, roi, data_dir, surf=False, roi_threshold=0.8):
     """
     Parameters
     ----------
@@ -108,6 +125,8 @@ def _load_brain_arrays_nsd(
     roi : str
     space : str
     data_dir : str
+    surf : bool, optional
+        If True, load surface-based data. Otherwise, load volume-based data.
     roi_dir : str, optional
         Directory containing the thresholded ROI masks. Unthresholded
         probability maps are also looked up here if a mask is missing.
@@ -117,51 +136,69 @@ def _load_brain_arrays_nsd(
     """
 
     annot_fname = f"{sub_name}_shared1000_trialSessions.txt"
-    beta_fname = f"{sub_name}_res-3mm_shared1000_trialBetas.nii.gz"
-    beta_nii = nib.load(Path(data_dir, "betas", beta_fname))
-    ref_img = index_img(beta_nii, 0)
+    # Assuming one sessions ID per trial
+    annot = np.genfromtxt(Path(data_dir, "annot", annot_fname), dtype=str)
+    session_labels = [Path(f).stem for f in np.atleast_1d(annot)]
 
-    gm_mask = load_mni152_gm_mask(resolution=3)
-    resampled_mask = resample_to_img(
-        gm_mask,
-        ref_img,
-        interpolation="nearest",
-        copy_header=True,
-        force_resample=True,
-    )
+    if surf:
+        beta_fname = f"{sub_name}_shared1000_fsaverage-trialBetas.npy"
 
-    if roi is not None:
-        if roi_dir is None:
-            roi_dir = data_dir
-            print(f"roi_dir not provided, looking for ROI file in {data_dir}")
-        roi_nii = _find_or_build_roi_nii(roi, roi_dir, threshold=roi_threshold)
+        if roi is not None:
+            roi_npy = _find_or_build_roi_surf(
+                roi,
+                Path(data_dir, "fsaverage_rois"),
+                threshold=roi_threshold,
+            )
 
-        mask = resample_to_img(
-            roi_nii,
+        # mask with ROI
+
+        assert y_vals.shape[0] == len(session_labels), (
+            f"Trial mismatch: {y_vals.shape[0]} betas vs "
+            f"{len(session_labels)} annotation entries"
+        )
+        return y_vals, session_labels, None
+
+    elif not surf:
+        beta_fname = f"{sub_name}_res-3mm_shared1000_trialBetas.nii.gz"
+        beta_nii = nib.load(Path(data_dir, "betas", beta_fname))
+        ref_img = index_img(beta_nii, 0)
+
+        gm_mask = load_mni152_gm_mask(resolution=3)
+        resampled_mask = resample_to_img(
+            gm_mask,
             ref_img,
             interpolation="nearest",
             copy_header=True,
             force_resample=True,
         )
-    else:
-        mask = resampled_mask
 
-    masker = maskers.NiftiMasker(
-        mask_img=mask, standardize="zscore_sample"
-    ).fit()
+        if roi is not None:
+            roi_nii = _find_or_build_roi_nii(
+                roi,
+                Path(data_dir, "fsaverage_rois" if surf else "rois"),
+                threshold=roi_threshold,
+            )
 
-    # Assuming one sessions ID per trial
-    annot = np.genfromtxt(Path(data_dir, "annot", annot_fname), dtype=str)
-    session_labels = [Path(f).stem for f in np.atleast_1d(annot)]
+            mask = resample_to_img(
+                roi_nii,
+                ref_img,
+                interpolation="nearest",
+                copy_header=True,
+                force_resample=True,
+            )
+        else:
+            mask = resampled_mask
 
-    y_vals = masker.transform(beta_nii)  # (n_trials, n_voxels)
+        masker = maskers.NiftiMasker(mask_img=mask, standardize="zscore_sample").fit()
 
-    assert y_vals.shape[0] == len(session_labels), (
-        f"Trial mismatch: {y_vals.shape[0]} betas vs "
-        f"{len(session_labels)} annotation entries"
-    )
+        y_vals = masker.transform(beta_nii)  # (n_trials, n_voxels)
 
-    return y_vals, session_labels, masker.mask_img_
+        assert y_vals.shape[0] == len(session_labels), (
+            f"Trial mismatch: {y_vals.shape[0]} betas vs "
+            f"{len(session_labels)} annotation entries"
+        )
+
+        return y_vals, session_labels, masker.mask_img_
 
 
 def _clean_inputs_nsd(y_arr, y_labels, x_arr, x_labels, n_repeats=3):
@@ -245,9 +282,7 @@ def gen_inputs_nsd(sub_name, roi, data_dir, feat_model, roi_dir=None):
     y_vals, session_labels, mask = _load_brain_arrays_nsd(
         sub_name, roi, data_dir, roi_dir
     )
-    embd_feats, embd_fnames = _load_stim_arrays_nsd(
-        data_dir, feat_model, sub_name
-    )
+    embd_feats, embd_fnames = _load_stim_arrays_nsd(data_dir, feat_model, sub_name)
 
     stim_vec, y_matrix, y_sessions, X_matrix = _clean_inputs_nsd(
         y_vals,
@@ -260,20 +295,29 @@ def gen_inputs_nsd(sub_name, roi, data_dir, feat_model, roi_dir=None):
 
 
 @click.command()
-@click.option("--sub_name", default="subj01", help="Subject name.")
-@click.option("--roi", default="EBA", help="Region-of-interest")
+@click.option(
+    "--sub_name",
+    type=click.Choice(["subj01", "subj02", "subj05", "subj07"]),
+    default="subj01",
+    help="Subject name.",
+)
+@click.option(
+    "--roi",
+    type=click.Choice(
+        [None, "EBA", "FFA", "OFA", "pSTS", "MPA", "OPA", "PPA", "V1", "V2"]
+    ),
+    default="EBA",
+    help="Region-of-interest",
+)
 @click.option(
     "--data_dir",
-    default="/data/parietal/store3/data/nsd-shared1000",
+    # default="/data/parietal/store3/data/nsd-shared1000",
+    default="/Users/emdupre/Desktop/UdeM-Projects/nsd/encoding.inputs/",
     help="Data directory.",
 )
 @click.option(
-    "--roi_dir",
-    default="/data/parietal/store3/work/aponcema/encoding-things/floc.rois/standard_masks/standard_rois",
-    help="ROIs directory.",
-)
-@click.option(
     "--feat_model",
+    type=click.Choice(["clip", "clip-all-layers", "dino"]),
     default="clip",
     help="Model used to extract image features. Must be in ['clip', 'clip-all-layers', 'dino']",
 )
@@ -283,20 +327,6 @@ def main(sub_name, roi, data_dir, roi_dir, feat_model):
     data using existing embeddings (previously generated using
     thingsvision, HF transformers, or Open CLIP).
     """
-    rois = [None, "EBA", "FFA", "OFA", "pSTS", "MPA", "OPA", "PPA", "V1", "V2"]
-    if roi not in rois:
-        err_msg = f"Unrecognized ROI {roi}"
-        raise ValueError(err_msg)
-
-    sub_names = ["subj01", "subj02", "subj05", "subj07"]
-    if sub_name not in sub_names:
-        err_msg = f"Unrecognized subject {sub_name}"
-        raise ValueError(err_msg)
-
-    if feat_model not in ["clip", "clip-all-layers", "dino"]:
-        err_msg = f"Unrecognized feature model {feat_model}"
-        raise ValueError(err_msg)
-
     stim_vec, y_matrix, y_sessions, X_matrix, mask = gen_inputs_nsd(
         sub_name, roi, data_dir, feat_model, roi_dir
     )

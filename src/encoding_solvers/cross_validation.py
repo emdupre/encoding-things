@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -43,9 +44,7 @@ def leave_one_THINGSplus_out(cat53_X, cat53_y):
     return X, y_idx, groups
 
 
-def define_groups(
-    cv_strategy, sub_name, data_dir, space="T1w", feat_model="clip"
-):
+def define_groups(cv_strategy, sub_name, data_dir, space="T1w", feat_model="clip"):
     """
     Note that "category" will return `incl_labels` corresponding
     to image categories (e.g., 'acorn')
@@ -55,24 +54,39 @@ def define_groups(
     Note that we are not currently using inner_groups and only separating
     by image type.
     """
+    if sub_name in ["sub-01", "sub-02", "sub-03", "sub-06"]:
+        dataset = "THINGS"
+    else:
+        space = "fsaverage"
+        dataset = "nsd"
 
     groups = np.loadtxt(
         Path(
             data_dir,
-            "encoding-inputs",
+            dataset,
+            "encoding.inputs",
             space,
-            f"{feat_model}-embeddings",
-            f"{sub_name}_stim_labels.txt",
+            sub_name,
+            (
+                f"{sub_name}_stim_labels.txt"
+                if dataset == "things"
+                else f"{sub_name}_shared1000_trialStimuli.txt"
+            ),
         ),
         dtype=np.str_,
     )
     inner_groups = np.loadtxt(
         Path(
             data_dir,
-            "encoding-inputs",
+            dataset,
+            "encoding.inputs",
             space,
-            f"{feat_model}-embeddings",
-            f"{sub_name}_session_labels.txt",
+            sub_name,
+            (
+                f"{sub_name}_session_labels.txt"
+                if dataset == "things"
+                else f"{sub_name}_shared1000_trialSessions.txt"
+            ),
         ),
         dtype=np.str_,
     )
@@ -84,44 +98,10 @@ def define_groups(
         return groups, inner_groups
 
     if cv_strategy == "category":
-        groups = np.asarray([g.rsplit("_", 1)[0] for g in groups])
-        return groups, inner_groups
-
-    # FIXME
-    # if cv_strategy == "multilabel":
-    #     # NOTE : this is consolidating duplicate keys
-    #     with open(
-    #         Path(
-    #             data_dir,
-    #             "encoding-inputs",
-    #             space,
-    #             f"{sub_name}_category53_mapping.json",
-    #         )
-    #     ) as f:
-    #         cat_dict = json.load(f)
-
-    #     cat53_stim_mask_ = [True if g in cat_dict.keys() else False for g in groups]
-    #     cat53_X = X_matrix[cat53_stim_mask_]
-
-    #     cat53_dense_labels_ = []
-    #     for sv in groups[cat53_stim_mask_]:
-    #         cat53_dense_labels_.append(cat_dict.get(sv))
-
-    #     mlb = MultiLabelBinarizer().fit(cat53_dense_labels_)
-    #     cat53_y = mlb.transform(cat53_dense_labels_)
-
-    #     X_matrix, y_idx, groups = leave_one_THINGSplus_out(cat53_X, cat53_y)
-    #     y_matrix = y_matrix[cat53_stim_mask_][y_idx]
-    #     return groups, inner_groups
-
-    ####################################
-    # FIXME
-    # if average:
-    #     # NOTE: shapes hard-coded for three repetitions, 4174 images, THINGS dataset
-    #     if groups is not None:
-    #         groups = groups[::3]
-    #     X_matrix = X_matrix[::3]
-    #     y_matrix = np.mean(
-    #         y_matrix.reshape(len(X_matrix), 3, y_matrix.shape[-1]), axis=1
-    #     )
-    ####################################
+        if dataset == "things":
+            groups = np.asarray([g.rsplit("_", 1)[0] for g in groups])
+            return groups, inner_groups
+        else:
+            warnings.warn(
+                "Category-based cross-validation is not currently supported for NSD."
+            )

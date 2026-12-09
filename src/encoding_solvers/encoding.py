@@ -42,9 +42,9 @@ def explainable_variance(y_matrix, bias_correction=True, do_zscore=True):
     """
     n_repeats = 3  # NOTE : Hard-coded for THINGS dataset
     n_stimuli, n_voxels = y_matrix.shape
-    data = y_matrix.reshape(
-        (n_stimuli // n_repeats, n_repeats, n_voxels)
-    ).swapaxes(0, 1)
+    data = y_matrix.reshape((n_stimuli // n_repeats, n_repeats, n_voxels)).swapaxes(
+        0, 1
+    )
 
     if do_zscore:
         data = scipy.stats.zscore(data, axis=1)
@@ -62,7 +62,9 @@ def explainable_variance(y_matrix, bias_correction=True, do_zscore=True):
 @click.command()
 @click.option(
     "--sub_name",
-    type=click.Choice(["sub-01", "sub-02", "sub-03", "sub-06"]),
+    type=click.Choice(
+        ["sub-01", "sub-02", "sub-03", "sub-06", "subj01", "subj02", "subj05", "subj07"]
+    ),
     default="sub-01",
     help="Subject identifier.",
 )
@@ -103,7 +105,8 @@ def explainable_variance(y_matrix, bias_correction=True, do_zscore=True):
 )
 @click.option(
     "--data_dir",
-    default="/home/emdupre/links/projects/rrg-pbellec/emdupre/things.betas",
+    # default="/home/emdupre/links/projects/rrg-pbellec/emdupre/things.betas",
+    default="/Users/emdupre/Desktop/UdeM-Projects/",
     help="Data directory.",
 )
 @click.option(
@@ -123,7 +126,12 @@ def main(
     data_percentage=1,
 ):
     """ """
-    space = "T1w"
+    if sub_name in ["sub-01", "sub-02", "sub-03", "sub-06"]:
+        space = "T1w"
+        dataset = "things"
+    else:
+        space = "fsaverage"
+        dataset = "nsd"
 
     # set scoring function callable from string
     if scoring_metric == "r2_score":
@@ -132,40 +140,78 @@ def main(
         scoring = correlation_score
 
     # load data
+    if dataset == "things":
+        fname = f"{sub_name}_stim_features.npy"
+    elif dataset == "nsd":
+        fname = f"{sub_name}_shared1000_{feat_model}-trialFeatures.npy"
+
     X_matrix = np.load(
         Path(
             data_dir,
-            "encoding-inputs",
-            space,
-            f"{feat_model}-embeddings",
-            f"{sub_name}_stim_features.npy",
+            dataset,
+            "encoding.inputs",
+            f"{feat_model}-features",
+            fname,
         )
     )
 
     if roi is not None:
+        if dataset == "things":
+            fname = f"{sub_name}_space-{space}_roi-{roi}_brain_responses.npy"
+            synth_preds = None
+        elif dataset == "nsd":
+            fname = f"{sub_name}_shared1000_{space}_roi-{roi}_trialBetas.npy"
+            synth_preds = np.load(
+                Path(
+                    data_dir,
+                    dataset,
+                    "encoding.inputs",
+                    space,
+                    sub_name,
+                    f"{sub_name}_shared1000_roi-{roi}_brain-synthesizer-predictions.npy",
+                )
+            )
+
         y_matrix = np.load(
             Path(
                 data_dir,
-                "encoding-inputs",
+                dataset,
+                "encoding.inputs",
                 space,
-                f"{feat_model}-embeddings",
-                f"{sub_name}_space-{space}_roi-{roi}_brain_responses.npy",
+                sub_name,
+                fname,
             )
         )
     else:
+        if dataset == "things":
+            fname = f"{sub_name}_space-{space}_brain_responses.npy"
+            synth_preds = None
+        elif dataset == "nsd":
+            fname = f"{sub_name}_shared1000_{space}-trialBetas.npy"
+            synth_preds = np.load(
+                Path(
+                    data_dir,
+                    dataset,
+                    "encoding.inputs",
+                    space,
+                    sub_name,
+                    f"{sub_name}_shared1000_brain-synthesizer-predictions.npy",
+                )
+            )
+
         y_matrix = np.load(
             Path(
                 data_dir,
-                "encoding-inputs",
+                dataset,
+                "encoding.inputs",
                 space,
-                f"{sub_name}_space-{space}_brain_responses.npy",
+                sub_name,
+                fname,
             )
         )
 
     # ignore inner groups for now
-    groups, _ = define_groups(
-        cv_strategy, sub_name, data_dir, space, feat_model
-    )
+    groups, _ = define_groups(cv_strategy, sub_name, data_dir, space, feat_model)
 
     # Apply data_percentage, subset data if data_percentage < 1. This assumes
     # that the data is ordered by stimulus, and that each stimulus repeated
@@ -182,6 +228,9 @@ def main(
     y_matrix = y_matrix[:n_samples]
     if groups is not None:
         groups = groups[:n_samples]
+    if synth_preds is not None:
+        synth_preds = synth_preds[:n_samples]
+        brain_synth_score = scoring(y_matrix, synth_preds)
 
     if solver == "sklearn":
         scores = ridgeCV_sklearn(
@@ -236,33 +285,7 @@ def main(
 
     expl_var = explainable_variance(y_matrix)
     scores["explainable_variance"] = expl_var
-
-    # elif engine == "himalaya":
-    #     scores = ridgeCV_himalaya(
-    #         X_matrix,
-    #         y_matrix,
-    #         groups=groups,
-    #         scoring=scoring,
-    #         cv_strategy=cv_strategy,
-    #     )
-    #     try:
-    #         best_alphas = [best_alpha_.cpu() for best_alpha_ in scores["best_alphas"]]
-    #         best_scores = [best_score_.cpu() for best_score_ in scores["best_scores"]]
-    #     except AttributeError:
-    #         best_alphas = scores["best_alphas"]
-    #         best_scores = scores["best_scores"]
-
-    # elif engine == "omp":
-    #     scores = orthogonal_mp_sklearn(
-    #         X_matrix,
-    #         y_matrix,
-    #         groups=groups,
-    #         scoring=scoring,
-    #         cv_strategy=cv_strategy,
-    #         max_nonzero_coefs=1000,
-    #         inner_cv_splits=5,
-    #     )
-    #     best_scores = scores["per_target_test_scores"]
+    scores["brain_synth_score"] = brain_synth_score if synth_preds is not None else None
 
     if roi is None:
         roi = "wholebrain"
@@ -272,7 +295,7 @@ def main(
         out_dir.mkdir(parents=True, exist_ok=True)
     out_file = Path(
         out_dir,
-        f"{sub_name}_space-{space}_roi-{roi}_dataPercent-{data_percentage}_cv-{cv_strategy}_{scoring_metric}_{solver}.pkl",
+        f"{sub_name}_{dataset}_space-{space}_roi-{roi}_dataPercent-{data_percentage}_cv-{cv_strategy}_{scoring_metric}_{solver}.pkl",
     )
 
     # if not out_file.is_file():
