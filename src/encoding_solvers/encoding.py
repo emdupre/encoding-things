@@ -230,7 +230,7 @@ def main(
         groups = groups[:n_samples]
     if synth_preds is not None:
         synth_preds = synth_preds[:n_samples]
-        brain_synth_score = scoring(y_matrix, synth_preds)
+        brain_synth_score = scoring(y_matrix, synth_preds, multioutput="raw_values")
 
     if solver == "sklearn":
         scores = ridgeCV_sklearn(
