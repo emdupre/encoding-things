@@ -8,8 +8,6 @@ from matplotlib.ticker import MaxNLocator
 
 Q = 99
 
-Q = 99
-
 
 def _get_solver_colors(solver):
     solver_colors = {
@@ -56,9 +54,7 @@ def _set_auto_yaxis(axes, all_values, scale="auto", log_ratio=10):
         ax.set_yscale("linear")
         pad = max(1, 0.1 * (vmax - vmin))
         ax.set_ylim(vmin - pad, vmax + pad)
-        ax.yaxis.set_major_locator(
-            MaxNLocator(integer=True)
-        )  # ranks are integers
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))  # ranks are integers
 
 
 def extract_solver_params(reg_params_all, solver="rrr"):
@@ -99,6 +95,11 @@ def load_pkl_keys(results_pkl):
     n_train_samples = [len(idx) for idx in scores["indices"]["train"]]
     explainable_variance = scores["explainable_variance"]
 
+    if "nsd_space-fsaverage" in str(results_pkl):
+        brain_synth_score = scores["brain_synth_score"]
+    else:
+        brain_synth_score = None
+
     # grab different regularization params for each of the solvers handle
     reg_params = []
     if "ompCV.pkl" in str(results_pkl):
@@ -116,9 +117,7 @@ def load_pkl_keys(results_pkl):
             n_coefs = []
             for feature_pl in fold.estimators_:
                 n_coefs.append(
-                    feature_pl.named_steps[
-                        "ompselectridge"
-                    ].omp_n_nonzero_coefs_
+                    feature_pl.named_steps["ompselectridge"].omp_n_nonzero_coefs_
                 )
             reg_params.append(np.asarray(n_coefs))
     elif "rrr" in str(results_pkl):
@@ -132,12 +131,11 @@ def load_pkl_keys(results_pkl):
         fit_times,
         n_train_samples,
         explainable_variance,
+        brain_synth_score,
     )
 
 
-def create_results_dict(
-    sub_name, roi, solver, metric, data_percent, data_path
-):
+def create_results_dict(sub_name, roi, solver, metric, data_percent, data_path):
     """
     Create a results dictionary for a given subject, ROI, and metric.
 
@@ -150,17 +148,18 @@ def create_results_dict(
     """
     res_dict = defaultdict()
 
-    results_pkl = Path(
-        data_path,
-        # "encoding-results",
-        f"{sub_name}_space-T1w_roi-{roi}_dataPercent-{data_percent}_cv-kfold_{metric}_{solver}.pkl",
-    )
+    results_pkl = list(
+        Path(data_path).rglob(
+            f"{sub_name}*_roi-{roi}_dataPercent-{data_percent}_cv-kfold_{metric}_{solver}.pkl"
+        )
+    )[0]
     (
         test_scores,
         reg_params,
         fit_times,
         n_train_samples,
         explainable_variance,
+        brain_synth_score,
     ) = load_pkl_keys(results_pkl)
 
     res_dict["test_scores"] = test_scores
@@ -168,6 +167,7 @@ def create_results_dict(
     res_dict["fit_times"] = fit_times
     res_dict["n_train_samples"] = n_train_samples
     res_dict["explainable_variance"] = explainable_variance
+    res_dict["brain_synth_score"] = brain_synth_score
 
     return res_dict
 
@@ -193,9 +193,7 @@ def compute_quantile_and_std(test_scores, q=0.9, ddof=1):
     return quantile_scores, std_scores
 
 
-def gather_test_scores(
-    sub_name, roi, data_path, metric="r2_score", data_percent=1.0
-):
+def gather_test_scores(sub_name, roi, data_path, metric="r2_score", data_percent=1.0):
     """
     Parameters
     ----------
@@ -210,7 +208,7 @@ def gather_test_scores(
     highest_scores: dict
     std_scores: dict
     """
-    solvers = ["sklearn", "ompCV", "rrr", "ompCV_ridge", "mlp"]  # "himalaya",
+    solvers = ["sklearn", "rrr"]  # "himalaya", "ompCV", "ompCV_ridge", "mlp"
     scores = defaultdict()
     highest_scores = defaultdict()
     std_scores = defaultdict()
@@ -239,5 +237,6 @@ def gather_test_scores(
             pass
 
     expl_var = res_dict["explainable_variance"]
+    brain_synth_score = res_dict["brain_synth_score"]
 
-    return scores, highest_scores, std_scores, reg_params, expl_var
+    return scores, highest_scores, std_scores, reg_params, expl_var, brain_synth_score

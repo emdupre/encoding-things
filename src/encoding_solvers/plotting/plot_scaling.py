@@ -15,12 +15,8 @@ from utils import (
 )
 
 
-def plot_ranks(
-    default_dict, solver="rrr", scale="auto", min_size=60, max_size=600
-):
-    rois = [
-        r for r in default_dict if default_dict[r]
-    ]  # skip ROIs with no data
+def plot_ranks(default_dict, solver="rrr", scale="auto", min_size=60, max_size=600):
+    rois = [r for r in default_dict if default_dict[r]]  # skip ROIs with no data
     fig, axes = plt.subplots(1, len(rois), sharey=True, figsize=(12, 6))
     axes = np.atleast_1d(axes)
 
@@ -89,6 +85,7 @@ def plot_scaling_curves(
     highest_scores_all,
     std_scores_all,
     expl_var_all,
+    brain_synth_all=None,
 ):
     scaling_values_all = defaultdict()
     scaling_errs_all = defaultdict()
@@ -123,8 +120,7 @@ def plot_scaling_curves(
         )
 
     upper_expl_var = [
-        np.quantile(expl_var_all[roi][percent], float(f"0.{Q}"))
-        for percent in percents
+        np.quantile(expl_var_all[roi][percent], float(f"0.{Q}")) for percent in percents
     ]
     ax.plot(
         x_ticks,
@@ -134,25 +130,39 @@ def plot_scaling_curves(
         marker="o",
     )
 
+    if brain_synth_all is not None:
+        upper_brain_synth = [
+            np.quantile(brain_synth_all[roi][percent], float(f"0.{Q}"))
+            for percent in percents
+        ]
+        ax.plot(
+            x_ticks,
+            upper_brain_synth,
+            label="Brain-synth ceiling",
+            color="green",
+            marker="o",
+        )
+
     ax.set_xticks([0.2, 0.4, 0.6, 0.8, 1.0])
     ax.set_xticklabels([f"{20*i}%" for i in range(1, 6)])
     ax.set_xlabel("Data percentage")
 
     ax.yaxis.grid(True, linestyle="-", alpha=0.7)
-    ax.set_title(f"{roi} - {n_voxels} voxels")
+    if brain_synth_all is None:
+        ax.set_title(f"{roi} - {n_voxels} voxels")
+    else:
+        ax.set_title(f"{roi} - {n_voxels} vertices")
 
     return ax
 
 
 # %%
 def main():
-    data_path = (
-        "/data/parietal/store3/work/aponcema/encoding-things/results_clip"
-    )
-    # data_path = "/Users/emdupre/Desktop/UdeM-Projects/things-encode/"
-    sub_name = "sub-03"  # "sub-01", "sub-02",
+    # data_path = "/data/parietal/store3/work/aponcema/encoding-things/results_clip"
+    data_path = "/Users/emdupre/Desktop/UdeM-Projects/encoding-results_clip"
+    sub_name = "subj01"  # "sub-01", "sub-02",
 
-    rois = ["EBA", "PPA", "pSTS"]  #
+    rois = ["EBA", "PPA"]  # "pSTS"
     n_rois = len(rois)
 
     metric_ = "r2_score"  # "correlation_score" or "r2_score"
@@ -167,6 +177,7 @@ def main():
     std_scores_all = defaultdict()
     reg_params_all = defaultdict()
     expl_var_all = defaultdict()
+    brain_synth_all = defaultdict()
 
     data_percent = [
         "0.1",
@@ -188,16 +199,22 @@ def main():
         std_scores_all[roi] = defaultdict()
         reg_params_all[roi] = defaultdict()
         expl_var_all[roi] = defaultdict()
+        brain_synth_all[roi] = defaultdict()
 
         for percent in data_percent:
-            test_scores, highest_scores, std_scores, reg_params, expl_var = (
-                gather_test_scores(
-                    sub_name,
-                    roi=roi,
-                    data_path=data_path,
-                    metric=metric_,
-                    data_percent=percent,
-                )
+            (
+                test_scores,
+                highest_scores,
+                std_scores,
+                reg_params,
+                expl_var,
+                brain_synth_score,
+            ) = gather_test_scores(
+                sub_name,
+                roi=roi,
+                data_path=data_path,
+                metric=metric_,
+                data_percent=percent,
             )
 
             scores_all[roi][f"percent-{percent}"] = test_scores
@@ -205,6 +222,9 @@ def main():
             std_scores_all[roi][f"percent-{percent}"] = std_scores
             reg_params_all[roi][f"percent-{percent}"] = reg_params
             expl_var_all[roi][f"percent-{percent}"] = expl_var
+
+            if brain_synth_score is not None:
+                brain_synth_all[roi][f"percent-{percent}"] = brain_synth_score
 
             # print(f"percent-{percent}")
             # print(scores_all[roi][f"percent-{percent}"].keys())
@@ -216,6 +236,7 @@ def main():
             highest_scores_all,
             std_scores_all,
             expl_var_all,
+            brain_synth_all if brain_synth_score is not None else None,
         )
 
     # consolidate legend across all sub-plots
@@ -231,19 +252,18 @@ def main():
 
     # set overall figure title
     fig.suptitle(
-        f"{sub_name} : "
-        f"{Q}th percentile {metric_name} (± std across folds)",
+        f"{sub_name} : " f"{Q}th percentile {metric_name} (± std across folds)",
         fontsize=14,
     )
 
-    # ------------------
-    # ranks across folds, using the regularization params already gathered
-    rrr_params = extract_solver_params(reg_params_all, solver="rrr")
-    fig_ranks, _ = plot_ranks(rrr_params, solver="rrr", scale="auto")
-    fig_ranks.suptitle(
-        f"{sub_name} : selected RRR rank across folds",
-        fontsize=14,
-    )
+    # # ------------------
+    # # ranks across folds, using the regularization params already gathered
+    # rrr_params = extract_solver_params(reg_params_all, solver="rrr")
+    # fig_ranks, _ = plot_ranks(rrr_params, solver="rrr", scale="auto")
+    # fig_ranks.suptitle(
+    #     f"{sub_name} : selected RRR rank across folds",
+    #     fontsize=14,
+    # )
 
     plt.show()
 
